@@ -263,8 +263,22 @@
 
 <header>
   <h1>Setlog</h1>
-  <span class="date mono" id="today"></span>
+  <span style="display:flex;align-items:center;gap:10px;">
+    <span class="date mono" id="today"></span>
+    <button class="icon-btn" id="settingsBtn" aria-label="Settings" style="font-size:18px;">⚙</button>
+  </span>
 </header>
+
+<div class="card" id="settingsPanel" style="display:none;">
+  <div class="section-label" style="margin-top:0;">Sync to Notion</div>
+  <div style="font-size:12px;color:var(--text-dim);margin-bottom:10px;line-height:1.5;">
+    Paste a Make.com or Zapier webhook URL here. When you finish a workout, each logged set is sent to it automatically so it can create a row in your Notion database.
+  </div>
+  <div style="display:flex;gap:8px;">
+    <input type="text" id="webhookInput" placeholder="https://hook.eu1.make.com/..." style="flex:1;">
+    <button class="btn-ghost small" id="saveWebhookBtn">Save</button>
+  </div>
+</div>
 
 <div class="card clock-card">
   <div>
@@ -320,6 +334,43 @@
 (function(){
   var STORAGE_KEY = 'setlog_sessions_v1';
   var DRAFT_KEY = 'setlog_draft_v1';
+  var WEBHOOK_KEY = 'setlog_webhook_v1';
+
+  var settingsBtn = document.getElementById('settingsBtn');
+  var settingsPanel = document.getElementById('settingsPanel');
+  var webhookInput = document.getElementById('webhookInput');
+  var saveWebhookBtn = document.getElementById('saveWebhookBtn');
+
+  webhookInput.value = localStorage.getItem(WEBHOOK_KEY) || '';
+  settingsBtn.addEventListener('click', function(){
+    settingsPanel.style.display = settingsPanel.style.display==='none' ? 'block' : 'none';
+  });
+  saveWebhookBtn.addEventListener('click', function(){
+    localStorage.setItem(WEBHOOK_KEY, webhookInput.value.trim());
+    showToast('Webhook saved');
+  });
+
+  function sendToWebhook(session){
+    var url = localStorage.getItem(WEBHOOK_KEY);
+    if(!url) return;
+    var dateStr = new Date(session.date).toISOString().slice(0,10);
+    session.exercises.forEach(function(ex){
+      ex.sets.forEach(function(s, idx){
+        var payload = {
+          date: dateStr,
+          exercise: ex.name,
+          set_number: idx+1,
+          weight_kg: s.weight,
+          reps: s.reps
+        };
+        fetch(url, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify(payload)
+        }).catch(function(err){ console.error('webhook send failed', err); });
+      });
+    });
+  }
 
   var todayEl = document.getElementById('today');
   todayEl.textContent = new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
@@ -412,16 +463,18 @@
       showToast('Workout ended, nothing logged');
       return;
     }
-    var sessions = getSessions();
-    sessions.push({
+    var session = {
       date: new Date().toISOString(),
       durationMs: state.elapsedMs,
       exercises: state.exercises
-    });
+    };
+    var sessions = getSessions();
+    sessions.push(session);
     saveSessions(sessions);
+    sendToWebhook(session);
     resetSession();
     renderHistory();
-    showToast('Workout saved');
+    showToast(localStorage.getItem(WEBHOOK_KEY) ? 'Workout saved and synced' : 'Workout saved');
   }
   function resetSession(){
     state.elapsedMs = 0;
